@@ -146,8 +146,9 @@ class _RigidChassisEquation:
         self.pivot.setflags(write=False)
         self.aero_offset = None
         if aero_settings is not None:
-            self.drag_area = aero_settings["drag_area_m2"]
-            self.downforce_area = aero_settings["downforce_area_m2"]
+            reference_area = aero_settings["reference_area_m2"]
+            self.drag_area = aero_settings["drag_coefficient"] * reference_area
+            self.downforce_area = -aero_settings["lift_coefficient"] * reference_area
             if self.drag_area or self.downforce_area:
                 balance = aero_settings["front_balance_percent"] / 100.
                 center_x = rear_hub + balance * (front_hub - rear_hub)

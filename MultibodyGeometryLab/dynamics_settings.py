@@ -38,21 +38,40 @@ INERTIA_LIMITS = {
 }
 AERO_FIELDS = {
     "air_density_kg_m3": ("空氣密度", "kg/m³", .1, 2.),
-    "drag_area_m2": ("阻力面積 CdA", "m²", 0., 10.),
-    "downforce_area_m2": ("下壓力面積 ClA", "m²", 0., 20.),
+    "drag_coefficient": ("阻力係數 CD", "", 0., 10.),
+    "lift_coefficient": ("升力係數 CL", "", -20., 20.),
+    "reference_area_m2": ("空力參考面積", "m²", 0., 10.),
     "front_balance_percent": ("前軸空力平衡", "%", 0., 100.),
     "pressure_center_height_m": ("壓力中心離地高", "m", 0., 3.),
 }
-DRIVE_LIMITS = {
+MOTOR_LIMITS = {
     "torque_nm": ("每顆馬達扭矩上限 (N·m)", 0., 1000.),
     "target_slip_ratio": ("目標縱向滑移率（0.12 = 12%）", .01, .5),
     "slip_kp": ("滑移率比例增益 Kp (N·m)", 1., 2000.),
-    "steer_deg": ("前輪平均轉角 (°)", -30., 30.),
-    "initial_speed_m_s": ("初始車速 (m/s)", 0., 50.),
+}
+TRANSMISSION_LIMITS = {
     "gear_ratio": ("減速比", 1., 20.),
     "gear_efficiency": ("傳動效率", .1, 1.),
     "wheel_inertia": ("單輪轉動慣量 (kg·m²)", .1, 10.),
+}
+DRIVE_RUN_LIMITS = {
+    "steer_deg": ("前輪平均轉角 (°)", -30., 30.),
+    "initial_speed_m_s": ("初始車速 (m/s)", 0., 50.),
     "duration_seconds": ("模擬時間 (s)", .5, 12.),
+}
+DRIVE_LIMITS = {**MOTOR_LIMITS, **TRANSMISSION_LIMITS, **DRIVE_RUN_LIMITS}
+BRAKE_PEDAL_LIMITS = {
+    "pedal_force_n": ("車手踩踏力 (N)", 0., 10000.),
+    "pedal_ratio": ("踏板槓桿比", 1., 30.),
+    "balance_front_percent": ("Balance Bar 前軸分力 (%)", 0., 100.),
+}
+BRAKE_AXLES = {"front": "前軸", "rear": "後軸"}
+BRAKE_AXLE_LIMITS = {
+    "master_area_mm2": ("總泵活塞面積 (mm²)", 1., 10000.),
+    "piston_area_mm2": ("卡鉗單顆活塞平均面積 (mm²)", 1., 10000.),
+    "piston_count": ("對向活塞總數（2、4、6…）", 2., 100.),
+    "disc_radius_mm": ("碟盤有效半徑 (mm)", 1., 1000.),
+    "pad_friction": ("來令片摩擦係數 μ", 0., 2.),
 }
 DEFAULT_SLIP_CONTROL = {"target_slip_ratio": .12, "slip_kp": 400.}
 TEST_LIMITS = {
@@ -81,6 +100,8 @@ TEST_PRESETS = {
     "circle": ("8. 定圓測試", dict(speed_m_s=7., radius_m=25., rise_seconds=1., duration_seconds=10.)),
     "iso_road": ("9. ISO 8608 路面", dict(speed_m_s=8., road_class="A", road_seed=1., duration_seconds=6.)),
 }
+TEST_THROTTLE_DEFAULTS = {preset: fields["throttle_percent"] for preset, (_, fields) in TEST_PRESETS.items()
+                          if "throttle_percent" in fields}
 
 
 def default_vehicle_test(preset="steer_step"):
@@ -120,18 +141,66 @@ def validate_drive(data):
     return {key: bounded(data[key], *limits) for key, limits in DRIVE_LIMITS.items()}
 
 
+def default_brakes():
+    return {
+        "pedal_force_n": 0., "pedal_ratio": 5., "balance_front_percent": 50.,
+        "front": {"master_area_mm2": 300., "piston_area_mm2": 500., "piston_count": 4,
+                  "disc_radius_mm": 90., "pad_friction": .4},
+        "rear": {"master_area_mm2": 300., "piston_area_mm2": 450., "piston_count": 2,
+                 "disc_radius_mm": 80., "pad_friction": .4},
+    }
+
+
+def validate_brakes(data):
+    require_fields(data, (*BRAKE_PEDAL_LIMITS, *BRAKE_AXLES), "煞車系統設定")
+    settings = {key: bounded(data[key], *limits) for key, limits in BRAKE_PEDAL_LIMITS.items()}
+    for axle, name in BRAKE_AXLES.items():
+        values = data[axle]
+        require_fields(values, BRAKE_AXLE_LIMITS, f"{name}煞車設定")
+        circuit = {key: bounded(values[key], f"{name} · {label}", low, high)
+                   for key, (label, low, high) in BRAKE_AXLE_LIMITS.items()}
+        if circuit["piston_count"] % 2 != 0:
+            raise ValueError(f"{name}對向卡鉗活塞總數須為偶數，例如 2、4 或 6。")
+        circuit["piston_count"] = int(circuit["piston_count"])
+        settings[axle] = circuit
+    return settings
+
+
+def brake_pressure_and_torque(settings):
+    """Return total piston area (mm²), line pressure (MPa) and per-wheel torque (N·m) by axle."""
+    pushrod_force = settings["pedal_force_n"] * settings["pedal_ratio"]
+    front_fraction = settings["balance_front_percent"] / 100.
+    result = {}
+    for axle, fraction in (("front", front_fraction), ("rear", 1. - front_fraction)):
+        circuit = settings[axle]
+        # N/mm² = MPa. For opposed calipers, the total area includes both pads' pistons.
+        pressure = pushrod_force * fraction / circuit["master_area_mm2"]
+        area = circuit["piston_count"] * circuit["piston_area_mm2"]
+        torque = pressure * area * circuit["pad_friction"] * circuit["disc_radius_mm"] / 1000.
+        result[axle] = (area, pressure, torque)
+    return result
+
+
 def default_chassis_inertia():
     return {"ixx": 55., "iyy": 95., "izz": 125.}
 
 
 def default_aero():
-    return {"air_density_kg_m3": 1.225, "drag_area_m2": 0., "downforce_area_m2": 0.,
+    return {"air_density_kg_m3": 1.225, "drag_coefficient": 0., "lift_coefficient": 0., "reference_area_m2": 1.,
             "front_balance_percent": 50., "pressure_center_height_m": .3}
 
 
 def validate_aero(data):
+    if isinstance(data, dict) and ("drag_area_m2" in data or "downforce_area_m2" in data):
+        require_fields(data, ("air_density_kg_m3", "drag_area_m2", "downforce_area_m2",
+                              "front_balance_percent", "pressure_center_height_m"), "空力設定")
+        data = data.copy()
+        # A unit reference area preserves the old force magnitudes.
+        data["drag_coefficient"] = bounded(data.pop("drag_area_m2"), "阻力面積 CdA (m²)", 0., 10.)
+        data["lift_coefficient"] = -bounded(data.pop("downforce_area_m2"), "下壓力面積 ClA (m²)", 0., 20.)
+        data["reference_area_m2"] = 1.
     require_fields(data, AERO_FIELDS, "空力設定")
-    return {key: bounded(data[key], f"{label} ({unit})", low, high)
+    return {key: bounded(data[key], f"{label} ({unit})" if unit else label, low, high)
             for key, (label, unit, low, high) in AERO_FIELDS.items()}
 
 
@@ -158,6 +227,7 @@ def default_dynamics():
         "heave": default_heave(),
         "lateral": default_lateral(),
         "drive": default_drive(),
+        "brakes": default_brakes(),
         "aero": default_aero(),
         "vehicle_test": default_vehicle_test(),
         "chassis_inertia": default_chassis_inertia(),
@@ -235,11 +305,11 @@ def _validate_legacy_mount(corner, values):
 
 def validate_dynamics(data):
     fields = ("corners", "tire_damping_ns_m", "simulation", "heave", "lateral", "chassis_inertia",
-              "drive", "aero", "vehicle_test")
+              "drive", "brakes", "aero", "vehicle_test")
     if isinstance(data, dict):
         data = {"heave": default_heave(), "lateral": default_lateral(), "drive": default_drive(),
                 "chassis_inertia": default_chassis_inertia(), "aero": default_aero(),
-                "vehicle_test": default_vehicle_test(), **data}
+                "vehicle_test": default_vehicle_test(), "brakes": default_brakes(), **data}
     mounts = None
     if isinstance(data, dict) and "pushrod_mounts" in data:
         fields = (*fields, "pushrod_mounts")
@@ -248,6 +318,8 @@ def validate_dynamics(data):
     if isinstance(data, dict) and "elements" in data:
         fields = (*fields, "elements")
         elements = validate_elements(data["elements"])
+    if isinstance(data, dict) and "test_throttles" in data:
+        fields = (*fields, "test_throttles")
     require_fields(data, fields, "動力學設定")
     require_fields(data["corners"], CORNERS, "動力學輪位")
     corners = {}
@@ -279,6 +351,7 @@ def validate_dynamics(data):
                 "simulation": {"target": simulation["target"], **inputs}, "heave": validate_heave(data["heave"]),
                 "lateral": validate_lateral(data["lateral"]),
                 "drive": validate_drive(data["drive"]),
+                "brakes": validate_brakes(data["brakes"]),
                 "aero": validate_aero(data["aero"]),
                 "vehicle_test": validate_vehicle_test(data["vehicle_test"]),
                 "chassis_inertia": validate_chassis_inertia(data["chassis_inertia"])}
@@ -286,4 +359,11 @@ def validate_dynamics(data):
         settings["pushrod_mounts"] = mounts
     if elements is not None:
         settings["elements"] = elements
+    if "test_throttles" in data:
+        throttles = data["test_throttles"]
+        require_fields(throttles, TEST_THROTTLE_DEFAULTS, "車輛測試油門設定")
+        settings["test_throttles"] = {
+            preset: bounded(value, f"{TEST_PRESETS[preset][0]} · 油門開度 (%)", *TEST_LIMITS["throttle_percent"][1:])
+            for preset, value in throttles.items()
+        }
     return settings

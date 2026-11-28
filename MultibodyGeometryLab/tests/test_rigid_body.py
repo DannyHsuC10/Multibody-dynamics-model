@@ -180,7 +180,7 @@ class RigidBodyTests(unittest.TestCase):
                 np.testing.assert_allclose(sample.motor_torque_by_wheel_nm, torque, atol=1e-10)
 
     def test_aero_adds_body_force_and_moment_about_sprung_cg(self):
-        aero = {**default_aero(), "drag_area_m2": .7, "downforce_area_m2": 1.8,
+        aero = {**default_aero(), "drag_coefficient": 1.4, "lift_coefficient": -3.6, "reference_area_m2": .5,
                 "front_balance_percent": 70., "pressure_center_height_m": .55}
         drive = {**self.settings["drive"], "steer_deg": 0.}
         inertia = np.array(list(INERTIA.values()))

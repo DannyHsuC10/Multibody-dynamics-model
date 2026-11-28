@@ -15,7 +15,10 @@ from .deformable import (DamperResult, DynamicsModel, build_dynamics_model, samp
                          sample_element_springs, with_axle_pushrod_mounts)
 from .deformable_controls import DeformableEditor
 from .dynamics_controls import DriveEditor, HeaveEditor, LateralEditor, RoadEditor, TARGET_LABELS, VehicleTestEditor
-from .dynamics_settings import AERO_FIELDS, INERTIA_LIMITS, TEST_PRESETS
+from .dynamics_settings import (AERO_FIELDS, BRAKE_AXLE_LIMITS, BRAKE_AXLES, BRAKE_PEDAL_LIMITS,
+                                DRIVE_RUN_LIMITS, INERTIA_LIMITS, MOTOR_LIMITS, TEST_PRESETS,
+                                TEST_THROTTLE_DEFAULTS, TRANSMISSION_LIMITS, brake_pressure_and_torque,
+                                validate_brakes)
 from .element_editor import ElementEditor
 from .elements import DAMPER_POINT, DEFORMABLE_KINDS, PUSH_ROD, default_elements
 from .geometry import LINKS, POINTS, VehicleGeometry, build_vehicle, static_geometry
@@ -379,6 +382,64 @@ class Workbench(ttk.Frame):
         entry = ttk.Entry(row, width=13, textvariable=variable, justify="right")
         entry.pack(side="right", padx=(6, 0))
 
+    def build_brake_editor(self, parent):
+        brakes = ttk.LabelFrame(parent, text="煞車系統", padding=(0, 4))
+        brakes.pack(fill="x", padx=8, pady=5)
+        self.field(brakes, ("geometry", "vehicle", "brake_bias_front"), "懸吊幾何前煞車比例", "0..1")
+        for key, (label, _, _) in BRAKE_PEDAL_LIMITS.items():
+            self.field(brakes, ("brakes", "pedal", key), label)
+        self.balance_preview = tk.StringVar(brakes)
+        ttk.Label(brakes, textvariable=self.balance_preview).pack(anchor="w", padx=8)
+
+        table = ttk.Frame(brakes)
+        table.pack(fill="x", padx=8, pady=(6, 2))
+        table.columnconfigure(0, weight=1)
+        self.brake_preview = {}
+        for column, (axle, name) in enumerate(BRAKE_AXLES.items(), 1):
+            ttk.Label(table, text=name).grid(row=0, column=column, pady=(0, 3))
+            for row, (key, (_, low, high)) in enumerate(BRAKE_AXLE_LIMITS.items(), 1):
+                variable = self.fields["brakes", axle, key] = self.new_variable()
+                options = {"textvariable": variable, "width": 8, "justify": "right"}
+                if key == "piston_count":
+                    entry = ttk.Spinbox(table, from_=int(low), to=int(high), increment=2, **options)
+                else:
+                    entry = ttk.Entry(table, **options)
+                entry.grid(row=row, column=column, padx=(4, 0), pady=2)
+            self.brake_preview[axle] = tuple(tk.StringVar(brakes) for _ in range(3))
+            for row, variable in enumerate(self.brake_preview[axle], len(BRAKE_AXLE_LIMITS) + 1):
+                ttk.Label(table, textvariable=variable).grid(row=row, column=column, sticky="e", padx=(4, 0), pady=2)
+
+        labels = [label for label, _, _ in BRAKE_AXLE_LIMITS.values()]
+        labels.extend(("每卡鉗活塞總面積 (mm²)", "管路壓力 (MPa)", "單輪煞車扭矩 (N·m)"))
+        for row, label in enumerate(labels, 1):
+            ttk.Label(table, text=label, wraplength=165).grid(row=row, column=0, sticky="w", pady=2)
+        for (group, _, _), variable in self.fields.items():
+            if group == "brakes":
+                variable.trace_add("write", self.refresh_brake_preview)
+
+    def read_brakes(self):
+        values = {key: self.number(("brakes", "pedal", key), label)
+                  for key, (label, _, _) in BRAKE_PEDAL_LIMITS.items()}
+        for axle, name in BRAKE_AXLES.items():
+            values[axle] = {key: self.number(("brakes", axle, key), f"{name} · {label}")
+                            for key, (label, _, _) in BRAKE_AXLE_LIMITS.items()}
+        return values
+
+    def refresh_brake_preview(self, *_):
+        try:
+            settings = validate_brakes(self.read_brakes())
+        except ValueError:
+            self.balance_preview.set("前／後分力 · 請確認煞車欄位")
+            for variables in self.brake_preview.values():
+                for variable in variables:
+                    variable.set("—")
+            return
+        front = settings["balance_front_percent"]
+        self.balance_preview.set(f"前／後分力  {front:g}% / {100. - front:g}%")
+        for axle, readings in brake_pressure_and_torque(settings).items():
+            for variable, value in zip(self.brake_preview[axle], readings):
+                variable.set(f"{value:,.2f}")
+
     def build_editor(self, parent):
         name_row = ttk.Frame(parent)
         name_row.pack(fill="x", padx=(0, 7), pady=(2, 8))
@@ -398,7 +459,7 @@ class Workbench(ttk.Frame):
             self.field(vehicle.content, ("mass", corner, "mass_kg"), corner, "kg")
         ttk.Separator(vehicle.content).pack(fill="x", padx=8, pady=8)
         for key, (label, unit) in geometry_project.FIELDS["vehicle"].items():
-            if key in ("rim_gap", "clearance_steer_deg"):
+            if key in ("rim_gap", "clearance_steer_deg", "brake_bias_front", "drive_force_front"):
                 continue
             if key == "tire_stiffness":
                 self.fields["geometry", "vehicle", key] = self.new_variable()
@@ -409,8 +470,27 @@ class Workbench(ttk.Frame):
         notebook.add(aero, text="空力")
         for key, (label, unit, _, _) in AERO_FIELDS.items():
             self.field(aero, ("aero", "chassis", key), label, unit)
-        ttk.Label(aero, text="適用於馬達行駛。前軸空力平衡決定壓力中心在前後軸之間的位置。面積填 0 可停用對應的力。",
+        ttk.Label(aero, text="CL 負值為下壓力，正值為升力。係數填 0 可停用對應的力。\n"
+                             "參考面積請使用取得 CL、CD 時所用的面積。前軸空力平衡決定壓力中心的位置。",
                   wraplength=300, padding=(8, 8)).pack(anchor="w")
+
+        power = ScrollFrame(notebook)
+        notebook.add(power, text="煞車與動力")
+        self.build_brake_editor(power.content)
+
+        motor = ttk.LabelFrame(power.content, text="馬達與加速", padding=(0, 4))
+        motor.pack(fill="x", padx=8, pady=5)
+        self.field(motor, ("geometry", "vehicle", "drive_force_front"),
+                   *geometry_project.FIELDS["vehicle"]["drive_force_front"])
+        for key, (label, _, _) in MOTOR_LIMITS.items():
+            self.field(motor, ("drive", "power", key), label)
+        for preset in TEST_THROTTLE_DEFAULTS:
+            self.field(motor, ("test_throttles", "power", preset), f"{TEST_PRESETS[preset][0]}油門開度", "%")
+
+        gearbox = ttk.LabelFrame(power.content, text="齒輪箱與輪端", padding=(0, 4))
+        gearbox.pack(fill="x", padx=8, pady=5)
+        for key, (label, _, _) in TRANSMISSION_LIMITS.items():
+            self.field(gearbox, ("drive", "power", key), label)
 
         points = ttk.Frame(notebook, padding=6)
         self.hardpoint_tab = points
@@ -713,6 +793,7 @@ class Workbench(ttk.Frame):
         inertia = {key: self.number(("inertia", "chassis", key), label)
                    for key, (label, _, _) in INERTIA_LIMITS.items()}
         dynamics = data["dynamics"]
+        dynamics["brakes"] = self.read_brakes()
         dynamics["aero"] = {key: self.number(("aero", "chassis", key), label)
                             for key, (label, _, _, _) in AERO_FIELDS.items()}
         for corner, values in dynamics["corners"].items():
@@ -723,6 +804,17 @@ class Workbench(ttk.Frame):
             raise ValueError("輪胎垂直阻尼需要有效數值。") from error
         dynamics.update(chassis_inertia=inertia, tire_damping_ns_m=tire_damping)
         dynamics.update(self.run_settings if run_settings is None else run_settings)
+        dynamics["drive"] = {**dynamics["drive"], **{
+            key: self.number(("drive", "power", key), label)
+            for key, (label, _, _) in (MOTOR_LIMITS | TRANSMISSION_LIMITS).items()
+        }}
+        throttles = dynamics["test_throttles"] = {
+            preset: self.number(("test_throttles", "power", preset), f"{TEST_PRESETS[preset][0]}油門開度 (%)")
+            for preset in TEST_THROTTLE_DEFAULTS
+        }
+        test = dynamics["vehicle_test"]
+        if test["preset"] in throttles:
+            dynamics["vehicle_test"] = {**test, "throttle_percent": throttles[test["preset"]]}
         pushrods = self.pushrod_editor.draft()
         for corner, record in pushrods.items():
             if record["inboard"] == "body":
@@ -791,6 +883,12 @@ class Workbench(ttk.Frame):
             self.steering_draft = copy.deepcopy(self.data["steering"])
             dynamics = self.data["dynamics"]
             self.run_settings = {key: dynamics[key] for key, _, _ in RUN_EDITORS.values()}
+            self.run_settings["drive"] = {key: dynamics["drive"][key] for key in DRIVE_RUN_LIMITS}
+            test = dynamics["vehicle_test"]
+            self.run_settings["vehicle_test"] = {key: value for key, value in test.items() if key != "throttle_percent"}
+            throttles = {**TEST_THROTTLE_DEFAULTS, **dynamics.get("test_throttles", {})}
+            if test["preset"] in throttles:
+                throttles[test["preset"]] = test["throttle_percent"]
             self.initial_members = dynamics.get("elements")
             if self.initial_members is None:
                 self.initial_members = default_elements(csv_mechanism=prepared.geometry.csv_mechanism)
@@ -822,10 +920,15 @@ class Workbench(ttk.Frame):
                     value = geometry[channel][field]
                 elif group == "inertia":
                     value = self.data["dynamics"]["chassis_inertia"][field]
-                elif group == "aero":
-                    value = dynamics["aero"][field]
+                elif group in ("aero", "drive"):
+                    value = dynamics[group][field]
+                elif group == "brakes":
+                    values = dynamics["brakes"] if channel == "pedal" else dynamics["brakes"][channel]
+                    value = values[field]
                 elif group == "mass":
                     value = dynamics["corners"][channel][field]
+                elif group == "test_throttles":
+                    value = throttles[field]
                 var.set(str(value))
         finally:
             self.loading = False
@@ -931,14 +1034,16 @@ class Workbench(ttk.Frame):
     def start_run(self, mode, editor, window):
         key = RUN_EDITORS[mode][0]
         try:
-            data = self.draft(run_settings={**self.run_settings, key: editor.draft()})
+            settings = editor.draft()
+            data = self.draft(run_settings={**self.run_settings, key: settings})
             prepared = self.prepare(data)
         except (ValueError, ArithmeticError) as error:
             self.report_error(error, parent=window)
             return False
         self.run_mode = mode
-        if data["dynamics"][key] != self.run_settings[key]:
-            self.run_settings[key] = data["dynamics"][key]
+        settings = {field: data["dynamics"][key][field] for field in settings}
+        if settings != self.run_settings[key]:
+            self.run_settings[key] = settings
             self.mark_dirty(refresh_static=False)
         if self.pending_static is not None:
             self.data = data

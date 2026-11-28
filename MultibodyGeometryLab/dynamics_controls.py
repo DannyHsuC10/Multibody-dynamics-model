@@ -4,9 +4,8 @@ import tkinter as tk
 from tkinter import ttk
 
 from ._geometry_support.hardpoints import CORNERS
-from .dynamics_settings import (DRIVE_LIMITS, HEAVE_LIMITS, LATERAL_LIMITS, SIMULATION_LIMITS,
-                                TEST_LIMITS, TEST_PRESETS, validate_drive,
-                                validate_heave, validate_lateral, validate_vehicle_test)
+from .dynamics_settings import (DRIVE_RUN_LIMITS, HEAVE_LIMITS, LATERAL_LIMITS, SIMULATION_LIMITS,
+                                TEST_LIMITS, TEST_PRESETS, validate_heave, validate_lateral)
 
 
 TARGET_LABELS = {**dict(zip(CORNERS, CORNERS)), "all": "四輪"}
@@ -95,11 +94,11 @@ class LateralEditor(_CGForceEditor):
 class DriveEditor(ttk.Frame):
     def __init__(self, parent):
         super().__init__(parent, padding=10)
-        self.fields = {key: tk.StringVar(self) for key in DRIVE_LIMITS}
-        for row, (key, (label, _, _)) in enumerate(DRIVE_LIMITS.items()):
+        self.fields = {key: tk.StringVar(self) for key in DRIVE_RUN_LIMITS}
+        for row, (key, (label, _, _)) in enumerate(DRIVE_RUN_LIMITS.items()):
             variable = self.fields[key]
             add_entry(self, row, label, variable)
-        ttk.Label(self, text="各輪依滑移率誤差調節扭矩。起步油門倍率在 0.25 秒內從 0 平滑升至 1。正轉角向左。",
+        ttk.Label(self, text="正轉角向左。馬達與齒輪箱使用「煞車與動力」的專案設定。",
                   wraplength=312).grid(row=len(self.fields), columnspan=2, sticky="w", pady=8)
 
     def populate(self, settings):
@@ -108,10 +107,9 @@ class DriveEditor(ttk.Frame):
 
     def draft(self):
         try:
-            settings = {key: float(variable.get()) for key, variable in self.fields.items()}
+            return {key: float(variable.get()) for key, variable in self.fields.items()}
         except ValueError as error:
             raise ValueError("馬達行駛欄位需要有效數值。") from error
-        return validate_drive(settings)
 
 
 class VehicleTestEditor(ttk.Frame):
@@ -127,10 +125,11 @@ class VehicleTestEditor(ttk.Frame):
         self.inputs = ttk.Frame(self)
         self.inputs.grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.variables = {
-            preset: {key: tk.StringVar(self, value=str(value)) for key, value in defaults.items()}
+            preset: {key: tk.StringVar(self, value=str(value)) for key, value in defaults.items()
+                     if key != "throttle_percent"}
             for preset, (_, defaults) in TEST_PRESETS.items()
         }
-        ttk.Label(self, text="沿用專案的馬達扭矩上限、滑移率控制、輪胎及空力設定。",
+        ttk.Label(self, text="馬達、齒輪箱與加速油門開度使用「煞車與動力」的專案設定。",
                   wraplength=315).grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
     def show_fields(self, _event=None):
@@ -160,4 +159,4 @@ class VehicleTestEditor(ttk.Frame):
                 settings[key] = variable.get() if key == "road_class" else float(variable.get())
             except ValueError as error:
                 raise ValueError(f"{TEST_LIMITS[key][0]}需要有效數值。") from error
-        return validate_vehicle_test(settings)
+        return settings

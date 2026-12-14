@@ -95,6 +95,8 @@ class Maneuver:
         target = float(np.clip(target, -self.angle, self.angle)) * smooth_input(time, self.settings["rise_seconds"])[0]
         return 64. * (target - angle) - 16. * rate
 
+    steering_acceleration = circle_rate_change
+
     def propulsion(self, time, speed, speed_integral):
         cruise = self.preset in CRUISE_TESTS or (self.preset == "cruise_step" and time < self.start)
         if cruise:

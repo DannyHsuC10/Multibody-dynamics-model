@@ -1,0 +1,14 @@
+{
+  "track": "D:\\Danny\\DH3868\\Multibody-dynamics-model\\MultibodyGeometryLab\\lap_track.csv",
+  "project": null,
+  "width": 3.0,
+  "max_speed": 11.5,
+  "lateral": 8.0,
+  "timeout": 240.0,
+  "length_m": 1224.0663399590255,
+  "status": "complete",
+  "period_s": 0.02,
+  "steer_limit_deg": 32.0,
+  "rolling_resistance": 0.015,
+  "lap_time_s": 147.56011083188594
+}

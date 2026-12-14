@@ -1,0 +1,16 @@
+{
+  "max_hub_offset_m": 2.2579410089142677,
+  "min_hub_clearance_m": -0.7579410089142677,
+  "limiting_wheel": "FL",
+  "limiting_time_s": 35.58,
+  "zero_load_samples": {
+    "FL": 51,
+    "FR": 32,
+    "RL": 80,
+    "RR": 33
+  },
+  "any_zero_load_samples": 138,
+  "samples": 1780,
+  "max_speed_kmh": 65.49508056288047,
+  "max_abs_error_m": 1.5719576797850903
+}

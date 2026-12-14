@@ -105,7 +105,7 @@ def _rate_bound(response, coefficients):
 
 class _RigidChassisEquation:
     def __init__(self, model, total_mass, inertia, target, amplitude, width, lateral_force=lambda _: 0.,
-                 *, hold_heading=False, drive_settings=None, aero_settings=None, test_settings=None):
+                 *, hold_heading=False, drive_settings=None, aero_settings=None, test_settings=None, driver=None):
         self.model = model
         self.solvers = tuple(CornerSolver(item) for item in model.geometry.corners)
         self.names = tuple(solver.geometry.name for solver in self.solvers)
@@ -119,7 +119,7 @@ class _RigidChassisEquation:
         self.drive = None if drive_settings is None else DriveModel(drive_settings, model.geometry.corners)
         front = tuple(solver for solver in self.solvers if solver.geometry.axle == "front")
         rack = 0.
-        if test_settings is not None:
+        if driver is not None or test_settings is not None:
             rack = steering_rack(front, 0., calibrate_zero=True)
         elif self.drive is not None:
             rack = steering_rack(front, drive_settings["steer_deg"])
@@ -130,11 +130,12 @@ class _RigidChassisEquation:
         self.maneuver = self.steer_map = None
         front_hub = np.mean([hub[0] for hub, solver in zip(hubs, self.solvers) if solver.geometry.axle == "front"])
         rear_hub = np.mean([hub[0] for hub, solver in zip(hubs, self.solvers) if solver.geometry.axle == "rear"])
-        if test_settings is not None:
-            self.maneuver = Maneuver(test_settings, drive_settings, self.names, front_hub, rear_hub)
+        if driver is not None or test_settings is not None:
+            self.maneuver = driver if driver is not None else Maneuver(
+                test_settings, drive_settings, self.names, front_hub, rear_hub)
             angle = self.maneuver.angle
             if angle:
-                bidirectional = self.maneuver.preset in ("steer_sine", "circle")
+                bidirectional = self.maneuver.preset in ("steer_sine", "circle", "lap")
                 start, end = (-abs(angle), abs(angle)) if bidirectional else sorted((0., angle))
                 angles = np.linspace(start, end, 9)
                 racks = [steering_rack(front, value, calibrate_zero=True) for value in angles]
@@ -169,9 +170,9 @@ class _RigidChassisEquation:
         racks = self.racks
         steer = rack_rate = rack_acceleration = steer_acceleration = 0.
         if self.steer_map is not None:
-            if self.maneuver.preset == "circle":
+            if self.maneuver.preset in ("circle", "lap"):
                 steer, steer_rate = state[STEER_ANGLE], state[STEER_RATE]
-                steer_acceleration = self.maneuver.circle_rate_change(
+                steer_acceleration = self.maneuver.steering_acceleration(
                     time, state[DISPLACEMENT], state[VELOCITY], steer, steer_rate)
             else:
                 steer, steer_rate, steer_acceleration = self.maneuver.steering(time)

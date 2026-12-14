@@ -14,6 +14,28 @@ python -m MultibodyGeometryLab
 python -m MultibodyGeometryLab --project MultibodyGeometryLab/projects/Example.json
 ```
 
+「液壓設計」頁籤和含 `hydraulic_design` 的專案需要 `Hydraulic_model` 套件。在同一份原始碼中可直接載入它。若已搬移套件，請在啟動多體工作台的同一套 Python 環境中安裝搬移後的資料夾或 wheel。
+
+```powershell
+python -m pip install "D:\Tools\Hydraulic_model"
+python -m MultibodyGeometryLab
+```
+
+## 多體車輛單圈模擬
+
+雙擊 `Run-Lap.bat` 單獨計算。保留同一專案內的 `Motor`、`Pacejka_tire_model` 與 Python 環境。程式每模擬一秒顯示一次進度，完整計算需要數分鐘。雙擊 `Start-MultibodyGeometryLab.bat` 開啟工作台，進入「圈速結果」選擇時間戳記。此頁只讀檔，不啟動計算。可按「重新讀取」查看已寫入的資料。點選地圖、曲線或拖曳滑桿可同步查閱數值。
+
+預設載入內建專案，使用 LapSimLab 敏感性分析設定的 `input_data/fsae_A_2025.csv` 副本 `lap_track.csv`（80 段 LINE/ARC，全長 1224.066 m，寬 3 m）。TK 尚未存檔的修改不會套用。要指定專案或其他相同格式的閉合賽道，可在 Multibody-dynamics-model 根目錄執行下列指令。相對輸入路徑以該根目錄為準。
+
+```powershell
+.\MultibodyGeometryLab\Run-Lap.bat --project MultibodyGeometryLab\projects\Example.json --track MultibodyGeometryLab\lap_track.csv --width 3 --max-speed 11.5 --lateral 8 --timeout 240
+```
+
+- 駕駛人以行進速度起步，每 0.02 s 依車身位置與速度方向追蹤前視點。前輪平均轉角指令限制為 ±32°，經二階機構及靜態齒條校正驅動前輪。使用原有剛體車身、四輪懸吊、車輪轉動、Pacejka 輪胎、馬達與專案空力。平坦路面，滾阻係數 0.015。負扭矩是馬達制動，未使用液壓煞車。沒有另外加上人體質量。
+- `--max-speed` 是目標速度上限（m/s），`--lateral` 是規劃彎速的側向加速度（m/s²）。按曲率回推減速與加速區間，再由速度回授控制馬達扭矩。實際速度可能超過目標。預設以驗證可完圈為目的，沒有最佳化圈速。
+- 車身參考點取簧載車身質心。沿中心線局部投影累計里程，每 0.02 s 檢查偏差。超過半幅即記為出界；正向跨越一圈里程時內插通過時間。`--timeout` 為模擬秒數上限。出界、逾時與中斷均保留已有資料。輪心邊界餘量與零負荷另行報告，不包含胎寬、車身外廓或錐筒碰撞檢查。
+- 每次執行各自存入 `lap_results/日期_時間_微秒/`。包含設定與狀態 `summary.json`、車輛 `project.json`、賽道 `track.csv`、取樣中心線 `centerline.csv` 和原始遙測 `telemetry.csv`。完圈後依已存的側傾、俯仰、偏航、轉角與輪端行程重建四輪輪心，另存 `wheel_offsets.csv` 和 `checks.json`。輪心偏差左正右負，餘量為負表示輪心越界。「四輪懸吊」頁的紅色虛線為賽道邊界。
+
 ## 匯入 `new/` 懸吊資料
 
 1. 按「開啟 JSON」選擇 `new/suspension_geometry.json`，載入車輛與懸吊設定。有提供齒條及拉桿硬點時，會用這些座標初始化轉向接點。
@@ -72,7 +94,7 @@ python -m MultibodyGeometryLab --project new/suspension_geometry.json --hardpoin
 
 在視窗上方切到「液壓設計」，即可使用 `Hydraulic_model` 的完整工作台。可在畫布上新增和拖曳液壓缸、避震器，用圓形油口接油管，用方形機械接點連接活塞桿、避震器與車體固定點。固定點在車體座標中的位移與速度為零。各缸可設定外力或指定位移，各避震器可設定剛性與阻尼。
 
-按「求解靜力」查看油壓、位移與所需外力，或在「瞬態模擬」查看時間曲線並選擇是否開啟油路一階延遲。可用「載入三缸範例」查看完整接法。切回「多體幾何」再返回時，畫布與結果會保留到視窗關閉。此頁求解畫布上的獨立回路，車輛懸吊回路仍使用其專案內的液壓管路設定。
+按「求解靜力」查看油壓、位移與所需外力，或在「瞬態模擬」查看時間曲線並選擇是否開啟油路一階延遲。可用「載入三缸範例」查看完整接法。切回「多體幾何」再返回時，畫布與結果會保留到視窗關閉。按「套用至多體」後，車輛求解會使用工作台油路，且儲存專案時會寫入 `hydraulic_design`。
 
 「開啟 JSON」會把已有缸徑、桿徑及 A／B 油口設定的液壓缸帶入畫布。選取匯入的缸時，「元件設定」會列出 A、B 機械端各自連到的車輛元件。此欄用於查閱專案接法，畫布上的活塞桿負載可另行設定。「專案油路」列出原管路名稱、初始表壓、順應性及接管數。設計頁的求解使用這些參數及線性順應性，瞬態油壓曲線顯示相對初始值的變化。
 

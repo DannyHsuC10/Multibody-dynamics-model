@@ -1,13 +1,14 @@
+from pathlib import Path
 import unittest
 
 import numpy as np
 
 from Hydraulic_model.design import CylinderDesign, DamperDesign, import_project_circuit, solve_design
-from Hydraulic_model.vehicle_coupling import vehicle_design
+from Hydraulic_model.vehicle_coupling import VehicleCircuit, vehicle_design
 from MultibodyGeometryLab.deformable import build_dynamics_model, sample_element_springs
 from MultibodyGeometryLab.geometry import build_vehicle
 from MultibodyGeometryLab.hydraulic_circuits import HydraulicNetwork
-from MultibodyGeometryLab.project import default_project
+from MultibodyGeometryLab.project import default_project, read_project
 from MultibodyGeometryLab.solver import solve_vehicle
 
 
@@ -18,6 +19,17 @@ class HydraulicCircuitTests(unittest.TestCase):
             "return": {"pressure_mpa": .6, "compliance_cm3_mpa": 4.},
         }
         self.cylinder = {"bore_mm": 25., "rod_mm": 12., "port_a": "supply", "port_b": "return"}
+
+    def test_saved_workbench_projects_open_and_solve_with_coupled_circuits(self):
+        projects = Path(__file__).resolve().parents[1] / "projects"
+        for name in ("Baseline_Vehicle_6_LP03_rockerset.json", "LP03_rockerset_project_new.json"):
+            with self.subTest(project=name):
+                data, native = read_project(projects / name)
+                self.assertTrue(native)
+                self.assertIn("hydraulic_design", data)
+                model = build_dynamics_model(build_vehicle(data), data["geometry"]["vehicle"], data["dynamics"])
+                self.assertIsInstance(model.geometry.hydraulic_network, VehicleCircuit)
+                self.assertEqual(len(solve_vehicle(model.geometry, data["motion"]).corners), 4)
 
     def test_two_ports_and_three_way_branch_share_pressure(self):
         network = HydraulicNetwork.build(self.lines, [self.cylinder] * 3)

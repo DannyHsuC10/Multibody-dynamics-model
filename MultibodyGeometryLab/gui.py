@@ -29,6 +29,7 @@ from .hardpoint_import import import_hardpoint_csv
 from .heave import simulate_heave
 from .project import (COMPONENTS, DRIVERS, default_project, read_project,
                       save_project, validate)
+from .lap_view import LapViewer
 from .maneuvers import COAST_STOP_SPEED
 from .rigid_body import simulate_rigid_drive, simulate_rigid_lateral, simulate_rigid_road, simulate_vehicle_test
 from .signal_plot import MOUNT_LABELS, SignalView
@@ -173,10 +174,12 @@ class Workbench(ttk.Frame):
         self.hydraulic_workspace = ttk.Frame(self.workspace_tabs)
         self.workspace_tabs.add(self.geometry_workspace, text="多體幾何")
         self.workspace_tabs.add(self.hydraulic_workspace, text="液壓設計")
+        self.lap_view = LapViewer(self.workspace_tabs)
+        self.workspace_tabs.add(self.lap_view, text="圈速結果")
         self.hydraulic_workbench = None
         self.hydraulic_source = None
         self.hydraulic_design = None
-        self.workspace_tabs.bind("<<NotebookTabChanged>>", self.open_hydraulic_workspace)
+        self.workspace_tabs.bind("<<NotebookTabChanged>>", self.workspace_changed)
 
         self.build_toolbar(self.geometry_workspace)
         panes = ttk.Panedwindow(self.geometry_workspace, orient="horizontal")
@@ -196,6 +199,14 @@ class Workbench(ttk.Frame):
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.install(data if data is not None else default_project(), path)
 
+    def workspace_changed(self, event):
+        if event.widget is not self.workspace_tabs:
+            return
+        if self.workspace_tabs.select() == str(self.lap_view):
+            self.lap_view.refresh()
+        else:
+            self.open_hydraulic_workspace(event)
+
     def open_hydraulic_workspace(self, event):
         if event.widget is not self.workspace_tabs or self.workspace_tabs.select() != str(self.hydraulic_workspace):
             return
@@ -207,8 +218,8 @@ class Workbench(ttk.Frame):
             except ModuleNotFoundError as error:
                 if error.name != "Hydraulic_model":
                     raise
-                ttk.Label(self.hydraulic_workspace, padding=16,
-                          text="液壓設計需要同一專案中的 Hydraulic_model 資料夾。").pack(anchor="nw")
+                hint = "請將 Hydraulic_model 套件安裝到啟動多體工作台的 Python 環境，然後重新啟動。"
+                ttk.Label(self.hydraulic_workspace, padding=16, text=hint).pack(anchor="nw")
                 return
             self.hydraulic_workbench = HydraulicWorkbench(
                 self.hydraulic_workspace, embedded=True,

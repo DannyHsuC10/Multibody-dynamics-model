@@ -1,0 +1,11 @@
+{
+  "track": "D:\\Danny\\DH3868\\Multibody-dynamics-model\\MultibodyGeometryLab\\lap_track.csv",
+  "project": null,
+  "width": 3.0,
+  "max_speed": 18.0,
+  "lateral": 8.0,
+  "timeout": 240.0,
+  "length_m": 1224.0663399590255,
+  "status": "off_track",
+  "lap_time_s": null
+}

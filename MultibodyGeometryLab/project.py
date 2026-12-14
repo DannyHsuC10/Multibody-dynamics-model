@@ -71,7 +71,12 @@ def validate(data):
     if "hydraulic_lines" in data:
         data["hydraulic_lines"] = validate_lines(data["hydraulic_lines"])
     if "hydraulic_design" in data:
-        from Hydraulic_model.vehicle_coupling import read_vehicle_design
+        try:
+            from Hydraulic_model.vehicle_coupling import read_vehicle_design
+        except ModuleNotFoundError as error:
+            if error.name != "Hydraulic_model":
+                raise
+            raise ValueError("此專案含有液壓設計。請先將 Hydraulic_model 套件安裝到目前的 Python 環境。") from error
 
         read_vehicle_design(data["hydraulic_design"])
     if "pushrods" in data:

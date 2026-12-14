@@ -1,0 +1,14 @@
+{
+  "track": "MultibodyGeometryLab\\lap_track.csv",
+  "project": "MultibodyGeometryLab\\projects\\LP03_rockerset_project_new.json",
+  "width": 3.0,
+  "max_speed": 11.5,
+  "lateral": 8.0,
+  "timeout": 240.0,
+  "status": "failed",
+  "period_s": 0.02,
+  "steer_limit_deg": 32.0,
+  "rolling_resistance": 0.015,
+  "length_m": 1224.0663399590255,
+  "reason": "Unreachable('前輪轉角超出目前齒條與硬點可達範圍。')"
+}
